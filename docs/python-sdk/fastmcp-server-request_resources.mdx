@@ -1,0 +1,46 @@
+---
+title: fastmcp.server.request_resources
+sidebarTitle: request_resources
+description: "Lifecycle for internal resources owned by one inbound MCP request."
+---
+
+
+Lifecycle for internal resources owned by one inbound MCP request.
+
+## Functions
+
+### `request_resource_scope` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/request_resources.py#L51" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+request_resource_scope() -> AsyncGenerator[None]
+```
+
+
+Bind and clean the resource owner for one root-dispatched request.
+
+
+### `request_resources_active` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/request_resources.py#L64" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+request_resources_active() -> bool
+```
+
+### `get_request_resource` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/request_resources.py#L69" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+get_request_resource(key: RequestResourceKey[ResourceT]) -> ResourceT | None
+```
+
+### `set_request_resource` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/request_resources.py#L78" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+set_request_resource(key: RequestResourceKey[ResourceT], value: ResourceT, cleanup: Callable[[], Awaitable[None]] | None = None) -> None
+```
+
+## Classes
+
+### `RequestResourceKey` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/request_resources.py#L19" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+
+An identity key carrying the type of one internal request resource.
+
