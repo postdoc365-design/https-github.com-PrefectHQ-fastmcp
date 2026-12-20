@@ -1,0 +1,54 @@
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    const mcp = b.dependency("mcp", .{ .target = target, .optimize = optimize }).module("mcp");
+
+    const mod = b.addModule("fastmcp", .{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "mcp", .module = mcp }},
+    });
+
+    const tests = b.addTest(.{ .root_module = mod });
+    const test_step = b.step("test", "Run the tests");
+    test_step.dependOn(&b.addRunArtifact(tests).step);
+
+    const example = b.addExecutable(.{
+        .name = "fastmcp-notes",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/notes.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{ .{ .name = "fastmcp", .module = mod }, .{ .name = "mcp", .module = mcp } },
+        }),
+    });
+    b.installArtifact(example);
+    const run = b.addRunArtifact(example);
+    run.addPassthruArgs();
+    b.step("example", "Run the example server (pass -- --stdio for stdio)").dependOn(&run.step);
+
+    // Property campaigns. Neither consumers nor a plain `zig build` fetch hegel.
+    if (!b.isRoot()) return;
+    if (!(b.option(bool, "hegel", "build the property tests") orelse false)) return;
+    // Most of a run is the engine, so it is built optimized. The library
+    // under test keeps `optimize`, and so its safety checks.
+    const hegel = b.lazyDependency("hegel", .{ .target = target, .optimize = .safe }) orelse return;
+    const pbt = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("pbt/properties.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "fastmcp", .module = mod },
+            .{ .name = "mcp", .module = mcp },
+            .{ .name = "hegel", .module = hegel.module("hegel") },
+        },
+    }) });
+    const run_pbt = b.addRunArtifact(pbt);
+    run_pbt.has_side_effects = true;
+    b.step("pbt", "run the property tests").dependOn(&run_pbt.step);
+    b.step("install-pbt", "build the property tests").dependOn(&b.addInstallArtifact(pbt, .{ .dest_sub_path = "pbt" }).step);
+    b.step("install-campaign", "build the pinned campaign runner").dependOn(&b.addInstallArtifact(hegel.artifact("hegel-campaign"), .{}).step);
+}
