@@ -35,7 +35,7 @@ from mcp_types import (
     TextResourceContents,
 )
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import ValidationError
+from pydantic import ValidationError, field_validator
 from pydantic.networks import AnyUrl
 
 from fastmcp._warnings import FastMCPDeprecationWarning
@@ -636,6 +636,36 @@ class ProxyTool(Tool):
 
 class ProxyResource(Resource):
     """A Resource that represents and reads a resource from a remote server."""
+
+    # Override the parent's AnyUrl field with a plain str and a custom
+    # validator.  pydantic.AnyUrl normalizes URIs in two ways that conflict:
+    # - it collapses double-slash path separators (file://ns//path ->
+    #   file://ns/path), which breaks namespace-transform reversal; and
+    # - it canonicalizes HTTP origins (http://host -> http://host/), which is
+    #   required so that client requests match the stored key.
+    # The validator below normalizes via AnyUrl but re-instates the original
+    # string whenever that normalization would have collapsed a meaningful
+    # double-slash in the path component.
+    uri: str  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+
+    @field_validator("uri", mode="before")
+    @classmethod
+    def _normalize_uri(cls, value: object) -> str:
+        raw = str(value)
+        try:
+            normalized = str(AnyUrl(raw))
+        except Exception:
+            return raw
+        # Preserve the original when AnyUrl removed a double-slash from the
+        # path component.  Use urlsplit to isolate the path: searching the
+        # full after-authority suffix would falsely match "//" that appears
+        # only in a query parameter (e.g. ?u=//) and prevent restoring the
+        # original when the path's double-slash was actually collapsed.
+        from urllib.parse import urlsplit
+
+        if "//" in urlsplit(raw).path and "//" not in urlsplit(normalized).path:
+            return raw
+        return normalized
 
     task_config: TaskConfig = TaskConfig(mode="forbidden")
     _cached_content: ResourceResult | None = None

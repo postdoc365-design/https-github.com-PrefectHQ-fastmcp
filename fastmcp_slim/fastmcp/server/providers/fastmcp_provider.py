@@ -14,7 +14,8 @@ from collections.abc import AsyncGenerator, Generator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, Any
 
-from pydantic import AnyUrl
+from pydantic import field_validator
+from pydantic.networks import AnyUrl
 
 from fastmcp.prompts.base import Prompt, PromptResult
 from fastmcp.resources.base import Resource, ResourceResult
@@ -134,6 +135,35 @@ class FastMCPProviderResource(Resource):
     `read_resource()` method, ensuring the server's middleware chain is executed.
     """
 
+    # Override the parent's AnyUrl field with a plain str and a custom
+    # validator.  pydantic.AnyUrl normalizes URIs in two ways that conflict:
+    # - it collapses double-slash path separators (file://ns//path ->
+    #   file://ns/path), breaking namespace-transform reversal; and
+    # - it canonicalizes HTTP origins (http://host -> http://host/), which is
+    #   required so that client requests match the stored key.
+    # The validator normalizes via AnyUrl but re-instates the original string
+    # when normalization would collapse a meaningful double-slash in the path.
+    uri: str  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+
+    @field_validator("uri", mode="before")
+    @classmethod
+    def _normalize_uri(cls, value: object) -> str:
+        raw = str(value)
+        try:
+            normalized = str(AnyUrl(raw))
+        except Exception:
+            return raw
+        # Preserve the original when AnyUrl removed a double-slash from the
+        # path component.  Use urlsplit to isolate the path: searching the
+        # full after-authority suffix would falsely match "//" that appears
+        # only in a query parameter (e.g. ?u=//) and prevent restoring the
+        # original when the path's double-slash was actually collapsed.
+        from urllib.parse import urlsplit
+
+        if "//" in urlsplit(raw).path and "//" not in urlsplit(normalized).path:
+            return raw
+        return normalized
+
     _server: Any = None  # FastMCP, but Any to avoid circular import
     _original_uri: str | None = None
 
@@ -153,7 +183,7 @@ class FastMCPProviderResource(Resource):
         return cls(
             server=server,
             original_uri=str(resource.uri),
-            uri=resource.uri,
+            uri=str(resource.uri),
             version=resource.version,
             name=resource.name,
             description=resource.description,
@@ -326,7 +356,7 @@ class FastMCPProviderResourceTemplate(ResourceTemplate):
         return FastMCPProviderResource(
             server=self._server,
             original_uri=original_uri,
-            uri=AnyUrl(uri),
+            uri=uri,
             name=self.name,
             version=self.version,
             description=self.description,
