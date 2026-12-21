@@ -1,0 +1,36 @@
+---
+title: fastmcp.server.providers.proxy_sessions
+sidebarTitle: proxy_sessions
+description: "Request-scoped backend session ownership for proxy providers."
+---
+
+
+Request-scoped backend session ownership for proxy providers.
+
+## Classes
+
+### `RequestProxySession` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/proxy_sessions.py#L23" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+
+A lazily connected client retained for one frontend request.
+
+
+**Methods:**
+
+#### `get_client` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/proxy_sessions.py#L36" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+get_client(self) -> Client
+```
+
+#### `retain` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/proxy_sessions.py#L66" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+retain(self) -> None
+```
+
+#### `close` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/proxy_sessions.py#L91" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+close(self) -> None
+```
