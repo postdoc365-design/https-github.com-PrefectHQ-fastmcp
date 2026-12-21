@@ -1,0 +1,235 @@
+# Parity ledger: fastmcp-go
+
+Goal: parity of this module with Python FastMCP v4.2.8 and with the MCP
+2026-07-28 specification.  The port serves and speaks only that
+specification, statelessly (no sessions, no SSE transport, no dual-era
+support), on the official go-sdk (v1.9.1 when written).  Python is the
+behavior reference (`~/src/github.com/PrefectHQ/fastmcp`, read with
+`git show origin/main:<path>`; `S/` below means `fastmcp_slim/fastmcp/`).
+The sibling Rust port (`fastmcp-rs`) follows this port's landed designs.  The
+next release is 0.2.0 (nothing is tagged yet).
+
+The plan has 30 workstreams.  All have landed.
+
+## Status
+
+The `git log --oneline origin/main` of this repository is the ground truth.
+
+| # | Workstream | Status | Scope |
+| --- | --- | --- | --- |
+| 0 | Fixes | landed 802c9c7 | Spec violations, cross-port drift |
+| 1 | Foundation | landed 72e465a | Providers, extensions, change bus, detached requests, nested-module layout |
+| 2 | Client | landed 434f759 | Complete 2026-07-28 client |
+| 3 | Auth, resource server | landed 1587675 | Verifiers, bearer middleware, PRM, SSRF fetcher |
+| 4 | Storage | landed a3a0c98 (test fix 3456736) | `store` interface, memory, file, Redis, Fernet |
+| 5 | Push polyfill | landed adb9a6b | Notifications on a request's stream (`internal/push`) |
+| 6 | Middleware | landed 1101fa3 | Python's hooks and ordering |
+| 7 | Dynamic registration, list-changed, subscriptions | landed 3569277 | Remove components, listen |
+| 8 | Completion | landed 3569277 | Prompt arguments, template variables |
+| 9 | Input requests | landed 04a2382 | Elicitation forms, URL elicitation, input responses |
+| 10 | HTTP serving | landed 0f63e2a | Routes, Server Cards, limits, shutdown |
+| 11 | Skills providers | landed d0afa63 | Directory providers, `resources/directory/read` |
+| 12 | Authorization-server base | landed 60da306, 93ce8c1 | `oauth` module, CIMD |
+| 13 | Component metadata, `AppConfig` | landed cb6bd87 | Metadata, file resources, tool timeouts |
+| 14 | Composition | landed 4b42923 | `mount`, namespaces, duplicates |
+| 15 | Auth checks | landed ae55c75 | Per-component checks, `AuthMiddleware` |
+| 16 | Telemetry | landed ba2cedd | `otel` module |
+| 17 | Built-in middleware | landed e36cae7 | `middleware` package |
+| 18 | Context surface | landed 04b8dcd | Request context |
+| 19 | Manifest | landed 733133f | `Server.Manifest` |
+| 20a | `OAuthProxy`, `OIDCProxy` | landed b0cee08 | Token swap, refresh |
+| 20b | Consent, identity assertion | landed fed9fb0 | Consent page, SEP-990, store `PutIfAbsent` |
+| 21 | Transforms | landed 5f580b9 | `transform` package |
+| 22 | Visibility and versioning | landed 3dc9062 | enable/disable, independent alias visibility, versions |
+| 23 | Proxy | landed e15f2d7 | `NewProxy`, `NewProxyProvider`, caller isolation for cached skill lists and files |
+| 24 | Background tasks | landed 0d7e280 | `tasks` package |
+| 25 | Sessions | landed ebf682a | `UserSession`, per-caller visibility |
+| 26 | Named auth providers | landed ce5ce9c | `oauth/providers` |
+| 27 | Events | landed 3083b04 | `events` package and `store/redis.EventLog` |
+| 28 | Response caching middleware | landed | `middleware/caching*.go`, `changes_generation.go` |
+| 29 | OpenAPI | landed | `openapi` nested module, docs, Python fixtures and interop |
+| 30 | Client task results and push events | landed e13ba74 | `client/tasks.go`, `client/events.go` |
+
+Also on main: 0d38035 (stdio cancel at shutdown, flaky-test fixes).
+
+## OpenAPI scope
+
+The `openapi` nested module builds tools, resources and resource templates
+from OpenAPI 3.0 and 3.1 JSON documents. It covers route maps, names, tags,
+parameter styles, request bodies, schemas, references, timeouts and upstream
+errors. Fixtures compare listings and calls with Python FastMCP 4.2.8;
+`docs/openapi.md` describes the public API and its intentional differences.
+Generated components obey the same visibility rules as native components.
+Upstream responses have a byte limit, and transport error details stay
+masked. The module has a separate 100% coverage gate.
+
+## Decisions that apply to this port
+
+Chris decided (D-numbers are from the decisions record):
+- D0: stateless 2026-07-28 only.
+- D1: full auth on ecosystem libraries (`golang.org/x/oauth2`, `golang-jwt`,
+  `keyfunc`); no `go-oidc`.
+- D2: the client is compliant, simple and complete; no browser OAuth helper,
+  no `MCPConfig`, no response cache, no sampling adapters.
+- D3: no CLI; `Manifest()` is library API.  D4: proxy in core, OpenAPI in
+  its own nested module.  D5: no UI layer (`FastMCPApp`, Prefab); a typed
+  `AppConfig` and the `ui://` check only.
+- D6/D7 amendment: full parity for tasks and events, including push events,
+  built on a polyfill in `internal/push` over the go-sdk transport.  No upstream PRs
+  or issues; every SDK limit is worked around in the port.
+- D8: OpenTelemetry equals Python's.  D9: strict input only.
+- D10: `store` interface in core with an in-memory default; `store/file`,
+  `store/encrypted` and nested module `store/redis`.
+- `notifications/tasks` dropped (Python sends none).
+- Packaging: nested modules (`oauth`, `otel`, `openapi`, `store/redis`) with
+  `replace => ../`; `go.work` stays out of git; every Makefile target loops
+  over `MODULES`; one 100% gate per module; releases tag the root first.
+  Add `toolchain go1.27.5` to go.mod files so local builds fetch the patched
+  toolchain (local 1.27.4 fails `govulncheck` with five stdlib advisories).
+- Store contract: `Delete` returns true only for a live entry this call
+  removed; TTL of zero or less is an error (explicit `NoExpiry`); `Collection`
+  wraps non-object values as `{"items": ...}`. Both `PutIfAbsent` and
+  `PutIfPresent` are atomic in every backend. The latter prevents updates
+  from reviving ended sessions. Fernet envelope and key derivation match
+  Python. Sharing a live OAuthProxy store with a Python server is not promised.
+- Origin and Host: on a non-loopback bind with no settings, an `Origin` header
+  must equal `Host` and Host is not checked; loopback Host checks apply on
+  loopback binds, with allowlists, or with protection on.
+- Auth audience: Python's default (no `aud` check when unset), a warning once at
+  construction, the spec MUST documented.  Introspection `active` counts only
+  for JSON `true`; SSRF blocks `fec0::/10`; upstream 500 bodies do not leak.
+- Secure defaults over Python (reported to Chris): OAuth server refuses
+  `javascript:`, `data:`, `file:` redirect URIs; revocation accepts a missing
+  `client_secret` for public clients; `VerifyToken` checks the resource; the
+  JWT-bearer grant is confidential-only by default; `iss` is in authorization
+  redirects; `NewProxy` refuses `ConsentExternal` and `ConsentDisabled` with
+  nil `AllowedClientRedirectURIs` unless `InsecureAllowAnyClientRedirectURI`;
+  callback errors consume the transaction; client refreshes take the per-grant
+  lock; upstream lifetimes capped at 10 years; OIDC discovery checks the issuer.
+- Tasks: at most 1000 (`tasks.MaxTasks`) and 100 per caller
+  (`tasks.MaxTasksPerCaller`); error -32000 naming the limit; `tasks/get` and
+  `tasks/result` refuse a task whose tool the caller can no longer see.
+- Events: 100 streams per authenticated caller and 10,000 total
+  (`events.WithStreamLimits`); -32025 past a cap; non-JSON-RPC errors always
+  masked; webhook delivery per subscription, 64 at once and 4 per principal.
+- Sessions: rules deduped and capped at 256, state 1 MiB, 100 sessions per
+  caller, 24 h expiry refreshed on use; a failed rules read fails the request.
+- `DereferenceRefsMiddleware` is opt-in (Python default-on).  Retry defaults
+  to idempotent or read-only tools.  Masking through a mount: when only the
+  parent masks, the parent's name masks the child's error (Python passes the
+  child's error unmasked).
+- Stdio shutdown cancels in-flight handlers after `ShutdownTimeout` (30 s) from
+  stdin's end, so `echo req | server` still replies; Python cancels at once.
+
+## Credential redaction
+
+Printed snapshots match Rust's credential header names and treat `_` as
+`-`. Token formatting redacts nested credentials and limits claim traversal
+to 1,024 entries to bound work for cyclic data from custom verifiers.
+
+## Result wrapping
+
+Non-object data returns use Python FastMCP 4.2.8's `{"result": ...}`
+structured content, object output schema, and FastMCP wrap markers.
+`client.CallToolAs` unwraps marked results. The Python interop test compares
+strings, numbers, booleans, arrays, null, and objects.
+
+## Component tags
+
+FastMCP and OpenAPI listings include `_meta.fastmcp.tags` even when empty,
+as Python FastMCP 4.2.8 does. When no component tags are set, Go keeps
+tags from `Meta` because visibility rules and `RestrictTag` can depend on
+them. Python overwrites those tags with `[]`. Raw SDK registrations and
+custom providers supply their own metadata.
+
+## Open bugs and follow-ups
+
+OpenAPI: the parser accepts JSON documents only and does not construct a
+provider directly from a FastAPI app. External references are rejected; Python
+skips invalid external references with a warning. The default tool title
+differs from Python's root component listing.
+
+Wire parity:
+- Per-alias version selection covers local registrations and direct
+  mounts of servers without transforms. A parent adding aliases through
+  mount options, a child transform or another mount still sees only the
+  version the child lists.
+- Regex search checks its one-second budget between tools. A single match
+  can run past it. `transform/search.go` limits the pattern length and text
+  size but has no separate limit on the compiled program.
+- Check `skills/scan.go` for a symlink swap between resolving and opening
+  a folder.
+- Over HTTP, invalid params arrive as HTTP 400 with the go-sdk's
+  `rejected by transport: Bad Request` message. Handle this in the port
+  per D6/D7. Legacy HTTP version errors now include the requested version.
+  The SDK leaves `data.requested` empty on a legacy stdio handshake.
+- `client.WithTimeout` counts local handler time on opaque transports.
+  Transports that expose raw messages get a timeout per input round.
+- Tools added through `Server.MCP()` keep go-sdk header bindings. The
+  header check in `visibility_headers.go` screens disabled tools and
+  recognises only a top-level `*AuthMiddleware`. When middleware renames
+  a tool, the check uses the client's original arguments.
+- A stdio server waits up to `ShutdownTimeout` for open subscriptions after
+  stdin EOF. Both stdio and HTTP cancel handlers at the timeout but wait
+  for them to return, so a handler that ignores cancellation can block
+  `Run` indefinitely (see `run.go`).
+- An unreadable stored rules record blocks that caller until expiry (same
+  as Python). The session index covers creation and renewal through the
+  state write. Concurrent updates across replicas can still lose index
+  changes, so the count remains approximate across replicas.
+- Automatic list-changed re-runs each listener's list through middleware per
+  change (O(listeners x middleware)); revisit if listen counts grow.
+- Windows: with a real socket, a stalled client's events stream ends by request
+  cancel, not the push timeout (cause unconfirmed; the test uses a stalled
+  writer).  `x/sys` GO-2026-5024 (Windows only, not called): bump.
+- Release: `build-pinned` and the release proxy step need `GOPRIVATE` and
+  credentials while the repository is internal; `release.yml` examples/version
+  and `skills/README.md` wording are stale follow-ups.  Publishing is deferred.
+
+Known flakes (make each deterministic or isolate it):
+- golangci-lint's lock is shared across sibling worktrees: parallel `make check`
+  can fail with "parallel golangci-lint is running"; rerun.
+
+## How to work
+
+Quality gates.  `make check` runs `modules-check lint build test cover vuln
+tidy-check spell` in every module (`MODULES` in the Makefile:
+`.`, `oauth`, `otel`, `openapi`, `store/redis`) and must pass at 100%
+statement coverage per module (`COVER_MIN`).  Run it with
+`GOTOOLCHAIN=go1.27.5`.  CI also tests Go 1.26.x and 1.27.x, so before
+reporting run `GOTOOLCHAIN=go1.26.12 go test ./...` in every module.  Other
+targets: `make fmt` (run before `make lint`), `make test`
+(`go test -race -shuffle=on -count=1`), `make tidy`, `make build-pinned`,
+`make conformance`, `make interop` (needs uv and Redis or Docker), `make help`.
+For a repeated run: `go test -race -shuffle=on -count=5 ./...`.
+- `make spell` runs `typos` with `_typos.toml`; add real words under
+  `[default.extend-words]`, generated vectors under `extend-exclude`.  There is no
+  Markdown linter.  `PARITY.md` is not read by `internal/doctest` (it checks
+  `README.md`, `docs/` and `skills/`), and `CHANGELOG.md` need not list it.
+- Tests: failing test first, `t.Parallel()`, standard `testing` only (no
+  testify), flat and table-driven, real objects over mocks, `testing/synctest`
+  for time, no sleeps or fixed ports.  Every exported identifier has a doc
+  comment and an `Example` with `// Output:`; Go blocks in docs are verbatim
+  copies of example code.  A user-visible change updates `docs/`, the skill
+  under `skills/fastmcp-server/`, and `[Unreleased]` in `CHANGELOG.md`.
+- Nested modules build with `GOWORK=off`.  Redis tests read
+  `FASTMCP_TEST_REDIS_URL`.
+
+The core visibility rule: a hidden, disabled or auth-hidden component answers
+exactly like an unknown one on every path: call, get, read, completion,
+`Mcp-Param-*` header checks (status and text), list-changed notifications,
+in-process calls, task calls, and through mounts, namespaces and transforms.
+Also: errors that are not JSON-RPC errors are always masked; bound everything
+a client controls; a failed store read fails the request closed; every check
+reads state as it runs; shutdown waits for every handler it started; masking
+follows the server that owns the component.
+
+Review: a security review by an agent that did not write the change, writing
+failing tests first for each finding, before the change lands.
+
+Landing: one worktree per workstream from `origin/main`
+(`git worktree add .worktrees/<slug> -b <slug> origin/main`), commit with a
+one-line subject and a short paragraph on why, `git fetch` and rebase onto
+`origin/main`.  For any OS-specific or large change, push the branch and open a
+draft PR to probe macOS and Windows CI.  Then push to `main` and confirm main CI is
+green before cleaning up the worktree.  Poll CI sparingly (`--interval 60`).
